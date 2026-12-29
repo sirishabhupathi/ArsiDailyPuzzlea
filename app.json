@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "ARSI DAILY PUZZLES",
+    "slug": "arsi-daily-puzzles",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F8FAFC"
+    },
+    "android": {
+      "package": "com.arsipuzzles.daily",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F8FAFC"
+      }
+    }
+  }
+}
