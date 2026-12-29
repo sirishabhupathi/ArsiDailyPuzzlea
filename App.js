@@ -1,0 +1,783 @@
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  StyleSheet, Text, View, TouchableOpacity, SafeAreaView,
+  Platform, StatusBar, Animated, Modal, Switch, ScrollView, useWindowDimensions, Vibration,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const STORAGE_KEY = '@arsi_daily_puzzles_v1';
+const WORDS_URL = 'https://raw.githubusercontent.com/tabatkins/wordle-list/main/words';
+const LIGHT_BLUE = '#A9D6F5';
+const BRAND = {
+  mint: '#2EC4B6',
+  blue: '#5B9EFF',
+  red: '#FF595E',
+  greySoft: '#EEF1F4',
+  greyBorder: '#CBD2D9',
+};
+const CONFETTI_COLORS = [BRAND.mint, BRAND.blue, BRAND.red, '#FFCA3A', '#8AC926', '#FFFFFF'];
+const LEAP_GREEN_CELLS = new Set([0, 1, 4, 5, 10, 11, 14, 15]);
+
+const DAILY_PUZZLES = [
+  {
+    date: 'Dec 29, 2026', short: 'Dec 29', day: 'TUE', available: true,
+    classic: { start: 'BRICK', end: 'SLATE', hints: ['Clever prank or magic stunt', 'Path for running', 'Follow an outline', 'Wooden shipping box', 'Gray stone tile'] },
+    leap: { start: 'BRICK', end: 'PLANT', hints: ['Darkest color', 'Empty space', 'Metallic banging sound', 'Long piece of timber'] },
+  },
+  {
+    date: 'Dec 28, 2026', short: 'Dec 28', day: 'MON', available: true,
+    classic: { start: 'TRAIN', end: 'BLOWS', hints: ['Wheat or rice seed', 'Upper thigh area', 'Fully developed', 'Color of chocolate', 'Pushed by wind'] },
+    leap: { start: 'FLICK', end: 'SOUND', hints: ['Smooth and slippery', 'Thin wooden branch', 'Bad smell', 'Kitchen basin'] },
+  },
+  {
+    date: 'Dec 27, 2026', short: 'Dec 27', day: 'SUN', available: true,
+    classic: { start: 'STONE', end: 'CHARD', hints: ['Make amends', 'By yourself', 'Genetic copy', 'Replace L with H', 'Leafy green veggie'] },
+    leap: { start: 'TRAIN', end: 'SCORE', hints: ['Connected metal links', 'Seat with a back', 'Group of singers', 'Daily task'] },
+  },
+  {
+    date: 'Dec 26, 2026', short: 'Dec 26', day: 'SAT', available: true,
+    classic: { start: 'FLOOR', end: 'SPINE', hints: ['Overflow of water', 'Red liquid in veins', 'Light golden hair', 'Unable to see', 'Your backbone'] },
+    leap: { start: 'CRISP', end: 'STACK', hints: ['Hold tightly', 'Green lawn blades', 'Yellow metal', 'Neat pile'] },
+  },
+  {
+    date: 'Dec 25, 2026', short: 'Dec 25', day: 'FRI', available: true,
+    classic: { start: 'BREAD', end: 'FLOUR', hints: ['Wide across', 'Baby chicks', 'In your veins', 'Too much water', 'White baking powder'] },
+    leap: { start: 'BREAD', end: 'FLOUR', hints: ['Wide across', 'In your veins', 'Too much water', 'White baking powder'] },
+  },
+  {
+    date: 'Dec 24, 2026', short: 'Dec 24', day: 'THU', available: true,
+    classic: { start: 'LIGHT', end: 'NIGHT', hints: ['Not heavy', 'Strong', 'Proper', 'Correct', 'After sunset'] },
+    leap: { start: 'STONE', end: 'WATER', hints: ['Hard rock', 'Clear liquid', 'River flow', 'Drinkable'] },
+  },
+  {
+    date: 'Dec 23, 2026', short: 'Dec 23', day: 'WED', available: false,
+    classic: { start: 'POINT', end: 'SHARP', hints: ['Tip', 'Edge', 'Blade', 'Keen', 'Pointed'] },
+    leap: { start: 'CLOUD', end: 'STORM', hints: ['Sky puff', 'Rainy', 'Thunder', 'Tempest'] },
+  },
+];
+
+const CALENDAR_DAYS = Array.from({ length: 28 }, (_, idx) => {
+  const dayNum = idx + 1;
+  const puzzleIdx = dayNum <= 29 && dayNum >= 23 ? 29 - dayNum : -1;
+  const available = puzzleIdx >= 0 ? DAILY_PUZZLES[puzzleIdx].available : false;
+  return { dayNum, puzzleIdx, available };
+});
+
+const KEY_ROWS = [
+  ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+  ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
+  ['SUBMIT', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', 'DEL'],
+];
+
+const THEMES = {
+  dark: { bg: '#12151C', surface: '#1C222D', text: '#F8F8F8', subText: '#8E99A8', border: '#343D4B', activeBorder: '#C7CFD9', bannerBg: '#1C222D', keyBg: '#3A4352' },
+  light: { bg: '#F8FAFC', surface: '#FFFFFF', text: '#121213', subText: '#5F6B7A', border: '#D3D6DA', activeBorder: '#121213', bannerBg: '#FFFFFF', keyBg: '#D3D6DA' },
+};
+
+function countMatches(a, b) {
+  let n = 0;
+  for (let i = 0; i < 5; i++) if (a[i] === b[i]) n++;
+  return n;
+}
+
+function getSolveLabel(moves, maxTries) {
+  if (moves <= 2) return 'Genius';
+  if (moves <= maxTries - 2) return 'Brilliant';
+  if (moves < maxTries) return 'Sharp';
+  return 'Clutch';
+}
+
+function getWinPhrase(moves, maxTries) {
+  return `${getSolveLabel(moves, maxTries)}! Solved in ${moves} ${moves === 1 ? 'try' : 'tries'}.`;
+}
+
+function ArsiLogo() {
+  return (
+    <View style={styles.logoWrap}>
+      <View style={styles.logoBadge}>
+        <View style={styles.logoAccentDot} />
+        <Text style={styles.logoText}>ARSI</Text>
+      </View>
+      <Text style={styles.logoSub}>DAILY PUZZLES</Text>
+    </View>
+  );
+}
+
+function GridIcon({ size, isGreenCell }) {
+  const cells = Array.from({ length: size * size });
+  const cellPx = size === 3 ? 11 : 8;
+  return (
+    <View style={{ width: size * (cellPx + 2) - 2, flexDirection: 'row', flexWrap: 'wrap', gap: 2 }}>
+      {cells.map((_, idx) => {
+        const r = Math.floor(idx / size);
+        const c = idx % size;
+        const filled = isGreenCell(r, c, idx);
+        return (
+          <View
+            key={idx}
+            style={{
+              width: cellPx,
+              height: cellPx,
+              borderRadius: 2,
+              backgroundColor: filled ? BRAND.mint : '#DCE8FF',
+              borderWidth: 1,
+              borderColor: filled ? BRAND.mint : '#9BB8F0',
+            }}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+function playPopSound() {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.setValueAtTime(520, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.055);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.065);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.07);
+    } catch (_) {}
+  } else {
+    try { Vibration.vibrate(10); } catch (_) {}
+  }
+}
+export default function App() {
+  const { width, height } = useWindowDimensions();
+  const [screen, setScreen] = useState('HOME');
+  const [selectedDay, setSelectedDay] = useState(0);
+  const [gameMode, setGameMode] = useState('classic');
+  const [rows, setRows] = useState([]);
+  const [currentInput, setCurrentInput] = useState('');
+  const [status, setStatus] = useState('PLAYING');
+  const [bannerMsg, setBannerMsg] = useState('');
+  const [bannerType, setBannerType] = useState('info');
+  const [gameDarkMode, setGameDarkMode] = useState(false);
+  const [archiveMode, setArchiveMode] = useState(null);
+  const [endModalOpen, setEndModalOpen] = useState(false);
+  const [showConfetti, setShowConfetti] = useState(false);
+  const [acceptedRowIdx, setAcceptedRowIdx] = useState(-1);
+  const [words, setWords] = useState(null);
+  const [wordLoadFailed, setWordLoadFailed] = useState(false);
+  const [stats, setStats] = useState({ solved: 0, moves: 0, best: 0 });
+  const [completed, setCompleted] = useState({});
+  const [storageReady, setStorageReady] = useState(false);
+
+  const loadWordList = useCallback(() => {
+    setWordLoadFailed(false);
+    fetch(WORDS_URL)
+      .then((res) => { if (!res.ok) throw new Error(); return res.text(); })
+      .then((text) => setWords(new Set(text.toUpperCase().split(/\s+/).filter((w) => w.length === 5))))
+      .catch(() => { setWordLoadFailed(true); setBannerMsg('Word list failed to load.'); setBannerType('error'); });
+  }, []);
+
+  useEffect(() => { loadWordList(); }, [loadWordList]);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (!active || !raw) return;
+        const saved = JSON.parse(raw);
+        if (saved.completed && typeof saved.completed === 'object') setCompleted(saved.completed);
+        if (saved.stats && typeof saved.stats === 'object') {
+          setStats({
+            solved: Number(saved.stats.solved) || 0,
+            moves: Number(saved.stats.moves) || 0,
+            best: Number(saved.stats.best) || 0,
+          });
+        }
+        if (typeof saved.gameDarkMode === 'boolean') setGameDarkMode(saved.gameDarkMode);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setStorageReady(true); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!storageReady) return;
+    AsyncStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ completed, stats, gameDarkMode })
+    ).catch(() => {});
+  }, [completed, stats, gameDarkMode, storageReady]);
+
+  const shakeAnim = useRef(new Animated.Value(0)).current;
+  const popAnims = useRef([0, 1, 2, 3, 4].map(() => new Animated.Value(1))).current;
+  const acceptAnims = useRef([0, 1, 2, 3, 4].map(() => new Animated.Value(0))).current;
+  const confettiPieces = useRef(
+    Array.from({ length: 30 }).map((_, i) => ({
+      id: i,
+      leftPct: (i * 17 + 5) % 94,
+      color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+      size: 8 + (i % 3) * 3,
+      delay: (i % 10) * 80,
+      duration: 1900 + (i % 5) * 300,
+      fallY: new Animated.Value(-40),
+      driftX: new Animated.Value(0),
+      rotate: new Animated.Value(0),
+      driftTarget: (i % 2 === 0 ? 1 : -1) * (20 + (i % 4) * 12),
+    }))
+  ).current;
+
+  const isGameScreen = screen !== 'HOME';
+  const theme = isGameScreen && gameDarkMode ? THEMES.dark : THEMES.light;
+  const dayData = DAILY_PUZZLES[selectedDay];
+  const isLeap = gameMode === 'leap';
+  const puzzle = isLeap ? dayData.leap : dayData.classic;
+  const maxTries = isLeap ? 4 : 6;
+  const requiredMatches = isLeap ? 3 : 4;
+  const previousWord = rows.length > 0 ? rows[rows.length - 1] : puzzle.start;
+  const gap = 5;
+  const widthSize = Math.floor((Math.min(width - 84, 260) - gap * 4) / 5);
+  const tileSize = Math.max(32, Math.min(widthSize, Math.floor((height - 350) / (maxTries + 2))));
+
+  const triggerPop = (idx) => {
+    popAnims[idx].setValue(1);
+    Animated.sequence([
+      Animated.timing(popAnims[idx], { toValue: 1.15, duration: 60, useNativeDriver: true }),
+      Animated.timing(popAnims[idx], { toValue: 1, duration: 70, useNativeDriver: true }),
+    ]).start();
+  };
+
+  const triggerAcceptWave = (rowIdx) => {
+    setAcceptedRowIdx(rowIdx);
+    acceptAnims.forEach((a) => a.setValue(0));
+    Animated.stagger(
+      60,
+      acceptAnims.map((a) =>
+        Animated.sequence([
+          Animated.timing(a, { toValue: -9, duration: 100, useNativeDriver: true }),
+          Animated.timing(a, { toValue: 0, duration: 120, useNativeDriver: true }),
+        ])
+      )
+    ).start(() => setAcceptedRowIdx(-1));
+  };
+
+  const triggerWobble = () => {
+    shakeAnim.setValue(0);
+    Animated.sequence(
+      [-10, 10, -8, 8, 0].map((v) => Animated.timing(shakeAnim, { toValue: v, duration: 48, useNativeDriver: true }))
+    ).start();
+  };
+
+  const triggerConfetti = () => {
+    setShowConfetti(true);
+    confettiPieces.forEach((p) => { p.fallY.setValue(-40); p.driftX.setValue(0); p.rotate.setValue(0); });
+    Animated.parallel(
+      confettiPieces.map((p) =>
+        Animated.sequence([
+          Animated.delay(p.delay),
+          Animated.parallel([
+            Animated.timing(p.fallY, { toValue: height + 80, duration: p.duration, useNativeDriver: true }),
+            Animated.timing(p.driftX, { toValue: p.driftTarget, duration: p.duration, useNativeDriver: true }),
+            Animated.timing(p.rotate, { toValue: 1, duration: p.duration, useNativeDriver: true }),
+          ]),
+        ])
+      )
+    ).start(() => setShowConfetti(false));
+  };
+
+  const showBanner = (msg, type = 'info') => { setBannerMsg(msg); setBannerType(type); };
+  const fail = (msg) => { showBanner(msg, 'error'); triggerWobble(); };
+
+  const launchGame = (mode, dayIdx) => {
+    setArchiveMode(null);
+    setGameMode(mode);
+    setSelectedDay(dayIdx);
+    setRows([]);
+    setCurrentInput('');
+    setStatus('PLAYING');
+    setBannerMsg('');
+    setEndModalOpen(false);
+    setShowConfetti(false);
+    setScreen('GAME');
+  };
+
+  const handleHint = () => {
+    if (status !== 'PLAYING') return;
+    const step = Math.min(rows.length, puzzle.hints.length - 1);
+    showBanner(`Hint: ${puzzle.hints[step]}`, 'info');
+  };
+
+  const handleSubmit = () => {
+    if (status !== 'PLAYING') { setScreen('HOME'); return; }
+    const guess = currentInput;
+    if (guess.length !== 5) { fail('Enter 5 letters.'); return; }
+    if (!words) { fail('Word list still loading.'); return; }
+    if (!words.has(guess) && guess !== puzzle.end) { fail('Not in word list.'); return; }
+    if (countMatches(previousWord, guess) !== requiredMatches) {
+      fail(isLeap ? 'Change two letters at a time.' : 'Change one letter at a time.');
+      return;
+    }
+    const nextRows = [...rows, guess];
+    setRows(nextRows);
+    setCurrentInput('');
+    triggerAcceptWave(nextRows.length - 1);
+    if (guess === puzzle.end) {
+      const n = nextRows.length;
+      const label = getSolveLabel(n, maxTries);
+      setStatus('WON');
+      setStats((s) => ({ solved: s.solved + 1, moves: s.moves + n, best: s.best ? Math.min(s.best, n) : n }));
+      setCompleted((prev) => ({ ...prev, [`${gameMode}_${selectedDay}`]: { moves: n, label } }));
+      showBanner(`${label} — ${n}/${maxTries} tries!`, 'success');
+      triggerConfetti();
+      setTimeout(() => setEndModalOpen(true), 800);
+      return;
+    }
+    if (nextRows.length >= maxTries) {
+      setStatus('LOST');
+      showBanner(`Out of tries! Target was ${puzzle.end}.`, 'error');
+      setTimeout(() => setEndModalOpen(true), 600);
+      return;
+    }
+    showBanner('');
+  };
+
+  const handleKeyPress = (key) => {
+    if (key === 'SUBMIT') { handleSubmit(); return; }
+    if (status !== 'PLAYING') return;
+    if (bannerType === 'error') setBannerMsg('');
+    if (key === 'DEL') { setCurrentInput((p) => p.slice(0, -1)); return; }
+    if (currentInput.length < 5) {
+      triggerPop(currentInput.length);
+      setCurrentInput((p) => p + key);
+      playPopSound();
+    }
+  };
+
+  const renderRow = (word, opts = {}) => {
+    const { compareWord, isActive = false, isSubmitted = false, rowIndex = -2 } = opts;
+    const isAccepted = rowIndex === acceptedRowIdx;
+    const rowContent = (
+      <View style={[styles.row, { gap }]}>
+        {word.padEnd(5, ' ').split('').map((ch, i) => {
+          const isGreen = isSubmitted && ch === puzzle.end[i];
+          const isChanged = Boolean(compareWord) && ch !== ' ' && ch !== compareWord[i];
+          const fill = isGreen ? BRAND.mint : isChanged ? LIGHT_BLUE : 'transparent';
+          return (
+            <Animated.View
+              key={i}
+              style={[
+                styles.tile,
+                {
+                  width: tileSize,
+                  height: tileSize,
+                  backgroundColor: fill,
+                  borderColor: fill !== 'transparent' ? fill : isActive ? theme.activeBorder : theme.border,
+                  transform: [{ translateY: isAccepted ? acceptAnims[i] : 0 }, { scale: isActive ? popAnims[i] : 1 }],
+                },
+              ]}
+            >
+              <Text style={[styles.tileText, { color: isGreen ? '#FFFFFF' : isChanged ? '#121213' : theme.text }]}>
+                {ch.trim()}
+              </Text>
+            </Animated.View>
+          );
+        })}
+      </View>
+    );
+    return isActive ? <Animated.View style={{ transform: [{ translateX: shakeAnim }] }}>{rowContent}</Animated.View> : rowContent;
+  };
+  const topPad = Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 4 : 4;
+  const average = stats.solved ? (stats.moves / stats.solved).toFixed(1) : '-';
+  const textColor = { color: theme.text };
+
+  const renderArchiveModal = () => {
+    const mode = archiveMode || 'classic';
+    const availableCount = DAILY_PUZZLES.filter((d) => d.available).length;
+    const completedCount = DAILY_PUZZLES.filter((d, i) => d.available && completed[`${mode}_${i}`]).length;
+    return (
+      <Modal visible={Boolean(archiveMode)} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.calendarCard, { backgroundColor: '#FFFFFF' }]}>
+            <View style={styles.winTop}>
+              <View style={styles.backBtn} />
+              <Text style={styles.calendarTitle}>{mode === 'leap' ? 'WordBridge Leap' : 'WordBridge'} Archive</Text>
+              <TouchableOpacity onPress={() => setArchiveMode(null)} style={styles.backBtn}>
+                <Text style={styles.closeIcon}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.calendarMeta}>
+              {availableCount} available · {completedCount} completed
+            </Text>
+            <View style={styles.calendarGrid}>
+              {CALENDAR_DAYS.map((cell) => {
+                const done = cell.available && completed[`${mode}_${cell.puzzleIdx}`];
+                return (
+                  <TouchableOpacity
+                    key={cell.dayNum}
+                    disabled={!cell.available}
+                    onPress={() => launchGame(mode, cell.puzzleIdx)}
+                    style={[
+                      styles.calCell,
+                      done && styles.calCellDone,
+                      !cell.available && styles.calCellBlank,
+                    ]}
+                  >
+                    {done ? (
+                      <Text style={styles.calTick}>✓</Text>
+                    ) : cell.available ? (
+                      <View style={styles.calPuzzleIcon}>
+                        <View style={styles.calPuzzleDot} />
+                      </View>
+                    ) : null}
+                    <Text style={[styles.calDayNum, done && styles.calDayNumDone]}>{cell.dayNum}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+      </Modal>
+    );
+  };
+
+  const renderDayStrip = (mode) => (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cardDayStrip}>
+      {DAILY_PUZZLES.map((d, i) => {
+        const done = completed[`${mode}_${i}`];
+        return (
+          <TouchableOpacity
+            key={`${mode}_${d.short}`}
+            disabled={!d.available}
+            onPress={() => launchGame(mode, i)}
+            style={[
+              styles.cardDayPill,
+              done ? styles.cardDayPillDone : d.available ? styles.cardDayPillTodo : styles.cardDayPillLocked,
+            ]}
+          >
+            {done ? (
+              <View style={styles.doneTickBadge}>
+                <Text style={styles.doneTickText}>✓</Text>
+              </View>
+            ) : null}
+            <Text style={[styles.cardDayDate, done && styles.cardDayTextDone]}>
+              {i === 0 ? 'Today' : d.short}
+            </Text>
+            <Text style={[styles.cardDayName, done && styles.cardDayTextDone]}>
+              {!d.available ? 'Soon' : done ? `${d.day} · ${done.label}` : d.day}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+      <TouchableOpacity onPress={() => setArchiveMode(mode)} style={styles.archivePill}>
+        <Text style={styles.archivePillText}>Archive →</Text>
+      </TouchableOpacity>
+    </ScrollView>
+  );
+
+  if (screen === 'HOME') {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: THEMES.light.bg, paddingTop: topPad }]}>
+        <StatusBar barStyle="dark-content" />
+        <ScrollView contentContainerStyle={styles.homeScroll}>
+          <ArsiLogo />
+
+          <View style={[styles.blueCard, { backgroundColor: BRAND.blue }]}>
+            <View style={styles.cardTopRow}>
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={styles.whiteCardTitle}>WordBridge</Text>
+                <Text style={styles.whiteCardSub}>Change one letter at a time.</Text>
+              </View>
+              <GridIcon size={3} isGreenCell={(r, c) => r >= c} />
+            </View>
+            {renderDayStrip('classic')}
+          </View>
+
+          <View style={[styles.blueCard, { backgroundColor: BRAND.blue }]}>
+            <View style={styles.cardTopRow}>
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text style={styles.whiteCardTitle}>WordBridge Leap</Text>
+                <Text style={styles.whiteCardSub}>Change two letters at a time.</Text>
+              </View>
+              <GridIcon size={4} isGreenCell={(_, __, idx) => LEAP_GREEN_CELLS.has(idx)} />
+            </View>
+            {renderDayStrip('leap')}
+          </View>
+
+          <View style={[styles.comingCard, { backgroundColor: BRAND.greySoft, borderColor: BRAND.greyBorder }]}>
+            <Text style={styles.comingTitle}>More daily puzzles coming soon</Text>
+          </View>
+        </ScrollView>
+        {renderArchiveModal()}
+      </SafeAreaView>
+    );
+  }
+
+  if (screen === 'STATS' || screen === 'SETTINGS') {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.bg, paddingTop: topPad }]}>
+        <StatusBar barStyle={gameDarkMode ? 'light-content' : 'dark-content'} />
+        <View style={styles.subHeader}>
+          <TouchableOpacity onPress={() => setScreen('GAME')} style={styles.backBtn}>
+            <Text style={[styles.backIcon, textColor]}>←</Text>
+          </TouchableOpacity>
+          <Text style={[styles.subHeaderTitle, textColor]}>
+            {isLeap ? 'WordBridge Leap' : 'WordBridge'} · {screen === 'STATS' ? 'Statistics' : 'Settings'}
+          </Text>
+          <View style={styles.backBtn} />
+        </View>
+        {screen === 'STATS' ? (
+          <View style={styles.body}>
+            <View style={styles.statRow}>
+              {[[stats.solved, 'Solved'], [average, 'Avg moves'], [stats.best || '-', 'Best']].map(([val, lbl]) => (
+                <View key={lbl} style={styles.statItem}>
+                  <Text style={[styles.statNum, textColor]}>{val}</Text>
+                  <Text style={[styles.statLabel, { color: theme.subText }]}>{lbl}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : (
+          <ScrollView contentContainerStyle={styles.body}>
+            <View style={[styles.settingsRow, { backgroundColor: theme.surface }]}>
+              <Text style={[styles.settingsLabel, textColor]}>Dark mode</Text>
+              <Switch value={gameDarkMode} onValueChange={setGameDarkMode} trackColor={{ false: '#767577', true: BRAND.mint }} thumbColor="#FFFFFF" />
+            </View>
+            <Text style={[styles.subHeaderTitle, textColor, { textAlign: 'center', marginVertical: 16 }]}>How to Play</Text>
+            <Text style={[styles.rulesP, textColor]}>WordBridge: Change one letter at a time. Six tries max.</Text>
+            <Text style={[styles.rulesP, textColor]}>WordBridge Leap: Change two letters at a time. Four tries max.</Text>
+            <Text style={[styles.rulesP, textColor]}>No undo. Tap 💡 for a hint. Mint green matches the target spot.</Text>
+          </ScrollView>
+        )}
+      </SafeAreaView>
+    );
+  }
+
+  const bannerBorder = bannerType === 'error' ? BRAND.red : bannerType === 'success' ? BRAND.mint : theme.border;
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: theme.bg, paddingTop: topPad }]}>
+      <StatusBar barStyle={gameDarkMode ? 'light-content' : 'dark-content'} />
+      <View style={styles.inner}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => setScreen('HOME')} style={styles.backBtn}>
+            <Text style={[styles.backIcon, textColor]}>←</Text>
+          </TouchableOpacity>
+          <Text style={[styles.title, textColor]}>{isLeap ? 'WordBridge Leap' : 'WordBridge'}</Text>
+          <View style={styles.headerIcons}>
+            <TouchableOpacity onPress={handleHint} style={styles.iconBtn}>
+              <Text style={[styles.iconText, textColor]}>💡</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setScreen('STATS')} style={styles.iconBtn}>
+              <Text style={[styles.iconText, textColor]}>📊</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setScreen('SETTINGS')} style={styles.iconBtn}>
+              <Text style={[styles.iconText, textColor]}>⚙</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+        <View style={styles.bannerSlot}>
+          {bannerMsg ? (
+            <View style={[styles.banner, { backgroundColor: theme.bannerBg, borderColor: bannerBorder }]}>
+              <Text style={[styles.bannerText, textColor]}>{bannerMsg}</Text>
+              {wordLoadFailed ? (
+                <TouchableOpacity onPress={loadWordList} style={styles.retryBtn}>
+                  <Text style={styles.retryText}>Retry</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+        <View style={[styles.board, { gap }]}>
+          {renderRow(puzzle.start)}
+          {Array.from({ length: maxTries }).map((_, i) => {
+            if (i < rows.length) {
+              return <React.Fragment key={i}>{renderRow(rows[i], { compareWord: i === 0 ? puzzle.start : rows[i - 1], isSubmitted: true, rowIndex: i })}</React.Fragment>;
+            }
+            if (i === rows.length && status === 'PLAYING') {
+              return <React.Fragment key={i}>{renderRow(currentInput, { compareWord: previousWord, isActive: true, rowIndex: i })}</React.Fragment>;
+            }
+            return <React.Fragment key={i}>{renderRow('', { rowIndex: i })}</React.Fragment>;
+          })}
+          <View style={{ marginTop: 10 }}>{renderRow(puzzle.end)}</View>
+        </View>
+        <View style={styles.keyboard}>
+          {KEY_ROWS.map((rowKeys, rIdx) => (
+            <View key={rIdx} style={styles.keyRow}>
+              {rowKeys.map((k) => {
+                const lit = k === 'SUBMIT' && (currentInput.length === 5 || status !== 'PLAYING');
+                return (
+                  <TouchableOpacity
+                    key={k}
+                    activeOpacity={0.5}
+                    onPress={() => handleKeyPress(k)}
+                    style={[styles.key, { flex: k.length > 1 ? 1.85 : 1, backgroundColor: lit ? BRAND.mint : theme.keyBg }]}
+                  >
+                    <Text style={[styles.keyText, { fontSize: k === 'SUBMIT' ? 9.5 : 14, color: lit ? '#FFFFFF' : theme.text }]}>
+                      {k === 'DEL' ? '⌫' : k}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      </View>
+      {showConfetti ? (
+        <View pointerEvents="none" style={styles.confettiLayer}>
+          {confettiPieces.map((p) => (
+            <Animated.View
+              key={p.id}
+              style={{
+                position: 'absolute',
+                left: `${p.leftPct}%`,
+                top: 0,
+                width: p.size,
+                height: p.size * 0.65,
+                borderRadius: 2,
+                backgroundColor: p.color,
+                transform: [
+                  { translateY: p.fallY },
+                  { translateX: p.driftX },
+                  { rotate: p.rotate.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '720deg'] }) },
+                ],
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+      <Modal visible={endModalOpen} transparent animationType="fade">
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.winCard, { backgroundColor: theme.surface }]}>
+            <View style={styles.winTop}>
+              <View style={styles.backBtn} />
+              <Text style={[styles.winTitle, textColor]}>{status === 'WON' ? 'Congratulations!' : 'Out of Tries'}</Text>
+              <TouchableOpacity onPress={() => setEndModalOpen(false)} style={styles.backBtn}>
+                <Text style={[styles.closeIcon, textColor]}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={[styles.winPhrase, textColor]}>
+              {status === 'WON' ? getWinPhrase(rows.length, maxTries) : `Target word was ${puzzle.end}`}
+            </Text>
+            <Text style={{ color: theme.subText }}>{dayData.date} · {puzzle.start} → {puzzle.end}</Text>
+            <TouchableOpacity onPress={() => setScreen('HOME')} style={[styles.playBtn, { backgroundColor: BRAND.mint }]}>
+              <Text style={styles.playBtnText}>Back to ARSI DAILY PUZZLES</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  homeScroll: { padding: 18, paddingBottom: 48 },
+  logoWrap: { alignItems: 'center', marginBottom: 18, marginTop: 4 },
+  logoBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#12151C',
+    paddingHorizontal: 18,
+    paddingVertical: 7,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: BRAND.mint,
+    gap: 7,
+  },
+  logoAccentDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: BRAND.red },
+  logoText: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', letterSpacing: 3 },
+  logoSub: { color: '#475569', fontSize: 12, fontWeight: '800', letterSpacing: 2.2, marginTop: 6 },
+  blueCard: { borderRadius: 16, padding: 18, marginBottom: 14 },
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  whiteCardTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '900', marginBottom: 3 },
+  whiteCardSub: { color: '#E8F0FF', fontSize: 13, fontWeight: '600' },
+  cardDayStrip: { gap: 8, paddingRight: 6, paddingTop: 4 },
+  cardDayPill: {
+    minWidth: 74,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  cardDayPillTodo: { backgroundColor: 'rgba(255,255,255,0.92)', borderWidth: 1, borderColor: '#FFFFFF' },
+  cardDayPillDone: { backgroundColor: BRAND.mint, borderWidth: 2, borderColor: '#FFFFFF' },
+  cardDayPillLocked: { backgroundColor: 'rgba(255,255,255,0.45)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)' },
+  cardDayDate: { color: '#0F2447', fontSize: 12, fontWeight: '800' },
+  cardDayName: { color: '#334155', fontSize: 10, fontWeight: '700', marginTop: 1 },
+  cardDayTextDone: { color: '#FFFFFF' },
+  archivePill: {
+    minWidth: 86,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#12151C',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  archivePillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  doneTickBadge: {
+    position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: 9,
+    backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: BRAND.mint, alignItems: 'center', justifyContent: 'center',
+  },
+  doneTickText: { color: BRAND.mint, fontSize: 11, fontWeight: '900', lineHeight: 13 },
+  comingCard: { borderRadius: 16, borderWidth: 1.5, padding: 18, alignItems: 'center' },
+  comingTitle: { fontSize: 15, fontWeight: '800', color: '#475569' },
+  inner: { flex: 1, alignItems: 'center', paddingHorizontal: 10, paddingBottom: 74, justifyContent: 'space-between' },
+  header: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4, paddingVertical: 2 },
+  title: { fontSize: 19, fontWeight: '900' },
+  headerIcons: { flexDirection: 'row', gap: 4 },
+  iconBtn: { padding: 4 },
+  iconText: { fontSize: 19 },
+  bannerSlot: { width: '100%', minHeight: 26, justifyContent: 'center', paddingHorizontal: 8, marginBottom: 2 },
+  banner: { borderWidth: 1, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 10, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 8 },
+  bannerText: { fontSize: 12, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
+  retryBtn: { backgroundColor: BRAND.red, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4 },
+  retryText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  board: { alignItems: 'center', marginTop: 2 },
+  row: { flexDirection: 'row' },
+  tile: { borderWidth: 2, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+  tileText: { fontSize: 20, fontWeight: '800' },
+  keyboard: { width: '100%', gap: 5, paddingHorizontal: 2 },
+  keyRow: { flexDirection: 'row', gap: 4 },
+  key: { height: 44, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+  keyText: { fontWeight: '800' },
+  subHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  backBtn: { width: 34, alignItems: 'center' },
+  backIcon: { fontSize: 23, fontWeight: '700' },
+  closeIcon: { fontSize: 20, fontWeight: '700', color: '#121213' },
+  subHeaderTitle: { fontSize: 17, fontWeight: '800' },
+  body: { paddingHorizontal: 20, paddingTop: 12 },
+  statRow: { flexDirection: 'row' },
+  statItem: { alignItems: 'center', flex: 1 },
+  statNum: { fontSize: 28, fontWeight: '800' },
+  statLabel: { fontSize: 12, marginTop: 4 },
+  settingsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 16, marginBottom: 10 },
+  settingsLabel: { fontSize: 16, fontWeight: '600', flex: 1, paddingRight: 10 },
+  rulesP: { fontSize: 15, lineHeight: 22, textAlign: 'center', marginBottom: 16 },
+  playBtn: { borderRadius: 8, paddingVertical: 14, alignItems: 'center', width: '100%', marginTop: 16 },
+  playBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  confettiLayer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 99, elevation: 99 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  winCard: { width: '100%', maxWidth: 340, borderRadius: 14, padding: 20, alignItems: 'center' },
+  winTop: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  winTitle: { fontSize: 20, fontWeight: '900' },
+  winPhrase: { fontSize: 15, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  calendarCard: { width: '100%', maxWidth: 360, borderRadius: 16, padding: 18 },
+  calendarTitle: { fontSize: 18, fontWeight: '900', color: '#121213' },
+  calendarMeta: { fontSize: 12, fontWeight: '700', color: '#5F6B7A', textAlign: 'center', marginBottom: 14 },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' },
+  calCell: {
+    width: 38, height: 42, borderRadius: 6, borderWidth: 1.5, borderColor: '#CBD2D9',
+    backgroundColor: '#F8FAFC', alignItems: 'center', justifyContent: 'center',
+  },
+  calCellDone: { backgroundColor: BRAND.mint, borderColor: BRAND.mint },
+  calCellBlank: { backgroundColor: '#F1F5F9', borderColor: '#E2E8F0' },
+  calPuzzleIcon: { width: 16, height: 16, borderRadius: 3, borderWidth: 1.5, borderColor: BRAND.blue, alignItems: 'center', justifyContent: 'center' },
+  calPuzzleDot: { width: 6, height: 6, borderRadius: 1, backgroundColor: BRAND.mint },
+  calTick: { color: '#FFFFFF', fontSize: 13, fontWeight: '900', lineHeight: 14 },
+  calDayNum: { fontSize: 9, fontWeight: '800', color: '#475569', marginTop: 1 },
+  calDayNumDone: { color: '#FFFFFF' },
+});
