@@ -21,6 +21,7 @@ const CONFETTI_COLORS = [BRAND.mint, BRAND.blue, BRAND.red, '#FFCA3A', '#8AC926'
 const LEAP_GREEN_CELLS = new Set([0, 1, 4, 5, 10, 11, 14, 15]);
 const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const EST_EPOCH_DAY_NUM = Math.floor(Date.UTC(2026, 11, 23) / 86400000); // Dec 23, 2026 EST
 
 const PUZZLE_BANK = [
   { classic: { start: 'BRICK', end: 'SLATE', hints: ['Clever prank or magic stunt', 'Path for running', 'Follow an outline', 'Wooden shipping box', 'Gray stone tile'] }, leap: { start: 'BRICK', end: 'PLANT', hints: ['Darkest color', 'Empty space', 'Metallic banging sound', 'Long piece of timber'] } },
@@ -32,33 +33,62 @@ const PUZZLE_BANK = [
   { classic: { start: 'POINT', end: 'SHARP', hints: ['Tip', 'Edge', 'Blade', 'Keen', 'Pointed'] }, leap: { start: 'CLOUD', end: 'STORM', hints: ['Sky puff', 'Rainy', 'Thunder', 'Tempest'] } },
 ];
 
-function startOfLocalDay(dateObj) {
-  return new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+const EST_FMT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+function getEstParts(dateObj) {
+  const map = {};
+  for (const p of EST_FMT.formatToParts(dateObj)) {
+    if (p.type !== 'literal') map[p.type] = Number(p.value);
+  }
+  return {
+    year: map.year,
+    month: map.month - 1,
+    day: map.day,
+    hour: map.hour % 24,
+    minute: map.minute,
+    second: map.second,
+  };
 }
 
-function toDayKey(dateObj) {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function toDayKeyFromYMD(year, month, day) {
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function buildDailySchedule(nowDate, count = 7) {
-  const todayMidnight = startOfLocalDay(nowDate);
-  const epochMidnight = new Date(2026, 11, 23); // Dec 23, 2026
+function dayNumFromYMD(year, month, day) {
+  return Math.floor(Date.UTC(year, month, day) / 86400000);
+}
+
+function ymdFromDayNum(dayNum) {
+  const d = new Date(dayNum * 86400000);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth(), day: d.getUTCDate(), weekday: d.getUTCDay() };
+}
+
+function buildDailyScheduleEst(nowDate, count = 7) {
+  const estNow = getEstParts(nowDate);
+  const todayDayNum = dayNumFromYMD(estNow.year, estNow.month, estNow.day);
   return Array.from({ length: count }, (_, offset) => {
-    const d = new Date(todayMidnight.getFullYear(), todayMidnight.getMonth(), todayMidnight.getDate() - offset);
-    const dayIndex = Math.max(0, Math.floor((d - epochMidnight) / 86400000));
+    const dNum = todayDayNum - offset;
+    const { year, month, day, weekday } = ymdFromDayNum(dNum);
+    const dayIndex = Math.max(0, dNum - EST_EPOCH_DAY_NUM);
     const bank = PUZZLE_BANK[dayIndex % PUZZLE_BANK.length];
     return {
-      key: toDayKey(d),
-      dateObj: d,
-      year: d.getFullYear(),
-      month: d.getMonth(),
-      dayNum: d.getDate(),
-      short: `${MONTH_NAMES[d.getMonth()].slice(0, 3)} ${d.getDate()}`,
-      date: `${MONTH_NAMES[d.getMonth()].slice(0, 3)} ${d.getDate()}, ${d.getFullYear()}`,
-      day: WEEKDAYS[d.getDay()],
+      key: toDayKeyFromYMD(year, month, day),
+      dayNum: dNum,
+      year,
+      month,
+      dayOfMonth: day,
+      short: `${MONTH_NAMES[month].slice(0, 3)} ${day}`,
+      date: `${MONTH_NAMES[month].slice(0, 3)} ${day}, ${year}`,
+      day: WEEKDAYS[weekday],
       available: true,
       classic: bank.classic,
       leap: bank.leap,
@@ -66,9 +96,11 @@ function buildDailySchedule(nowDate, count = 7) {
   });
 }
 
-function msUntilNextMidnight(nowDate) {
-  const next = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1, 0, 0, 0, 500);
-  return Math.max(1000, next.getTime() - nowDate.getTime());
+function msUntilNextEstMidnight(nowDate) {
+  const est = getEstParts(nowDate);
+  const secsSinceMidnight = est.hour * 3600 + est.minute * 60 + est.second;
+  const remainingMs = (86400 - secsSinceMidnight) * 1000 - nowDate.getMilliseconds() + 500;
+  return Math.max(1000, remainingMs);
 }
 
 const KEY_ROWS = [
@@ -177,7 +209,7 @@ export default function App() {
     const timer = setTimeout(() => {
       setNowDate(new Date());
       setSelectedDay(0);
-    }, msUntilNextMidnight(nowDate));
+    }, msUntilNextEstMidnight(nowDate));
     return () => clearTimeout(timer);
   }, [nowDate]);
 
@@ -228,7 +260,7 @@ export default function App() {
     }))
   ).current;
 
-  const dailySchedule = buildDailySchedule(nowDate, 7);
+  const dailySchedule = buildDailyScheduleEst(nowDate, 7);
   const isGameScreen = screen !== 'HOME';
   const theme = isGameScreen && gameDarkMode ? THEMES.dark : THEMES.light;
   const dayData = dailySchedule[selectedDay] || dailySchedule[0];
@@ -353,24 +385,24 @@ export default function App() {
 
   const renderArchiveModal = () => {
     const mode = archiveMode || 'classic';
-    const targetMonth = new Date(nowDate.getFullYear(), nowDate.getMonth() - monthOffset, 1);
-    const year = targetMonth.getFullYear();
-    const month = targetMonth.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const startWeekday = new Date(year, month, 1).getDay();
-    const todayMidnight = startOfLocalDay(nowDate);
-    const epochMidnight = new Date(2026, 11, 23);
+    const estNow = getEstParts(nowDate);
+    const todayDayNum = dayNumFromYMD(estNow.year, estNow.month, estNow.day);
+    const refDate = new Date(Date.UTC(estNow.year, estNow.month - monthOffset, 1));
+    const year = refDate.getUTCFullYear();
+    const month = refDate.getUTCMonth();
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    const startWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay();
 
     const cells = [
       ...Array.from({ length: startWeekday }, (_, i) => ({ type: 'pad', key: `p_${i}` })),
       ...Array.from({ length: daysInMonth }, (_, idx) => {
-        const dayNum = idx + 1;
-        const cellDate = new Date(year, month, dayNum);
-        const key = toDayKey(cellDate);
-        const available = cellDate >= epochMidnight && cellDate <= todayMidnight;
+        const dayOfMonth = idx + 1;
+        const dNum = dayNumFromYMD(year, month, dayOfMonth);
+        const key = toDayKeyFromYMD(year, month, dayOfMonth);
+        const available = dNum >= EST_EPOCH_DAY_NUM && dNum <= todayDayNum;
         const schedIdx = dailySchedule.findIndex((s) => s.key === key);
         const done = available && completed[`${mode}_${key}`];
-        return { type: 'day', key, dayNum, available, done, schedIdx };
+        return { type: 'day', key, dayNum: dayOfMonth, dNum, year, month, weekday: (startWeekday + idx) % 7, available, done, schedIdx };
       }),
     ];
     const availableCount = cells.filter((c) => c.type === 'day' && c.available).length;
@@ -408,15 +440,14 @@ export default function App() {
                     onPress={() => {
                       if (cell.schedIdx >= 0) launchGame(mode, cell.schedIdx);
                       else {
-                        const d = new Date(year, month, cell.dayNum);
-                        const dayIndex = Math.max(0, Math.floor((d - epochMidnight) / 86400000));
+                        const dayIndex = Math.max(0, cell.dNum - EST_EPOCH_DAY_NUM);
                         const bank = PUZZLE_BANK[dayIndex % PUZZLE_BANK.length];
                         const idx = dailySchedule.length;
                         dailySchedule.push({
-                          key: cell.key, dateObj: d, year, month, dayNum: cell.dayNum,
-                          short: `${MONTH_NAMES[month].slice(0, 3)} ${cell.dayNum}`,
-                          date: `${MONTH_NAMES[month].slice(0, 3)} ${cell.dayNum}, ${year}`,
-                          day: WEEKDAYS[d.getDay()], available: true, classic: bank.classic, leap: bank.leap,
+                          key: cell.key, dayNum: cell.dNum, year: cell.year, month: cell.month, dayOfMonth: cell.dayNum,
+                          short: `${MONTH_NAMES[cell.month].slice(0, 3)} ${cell.dayNum}`,
+                          date: `${MONTH_NAMES[cell.month].slice(0, 3)} ${cell.dayNum}, ${cell.year}`,
+                          day: WEEKDAYS[cell.weekday], available: true, classic: bank.classic, leap: bank.leap,
                         });
                         launchGame(mode, idx);
                       }
@@ -518,7 +549,7 @@ export default function App() {
             <Text style={[styles.subHeaderTitle, textColor, { textAlign: 'center', marginVertical: 16 }]}>How to Play</Text>
             <Text style={[styles.rulesP, textColor]}>WordBridge: Change one letter at a time. Six tries max.</Text>
             <Text style={[styles.rulesP, textColor]}>WordBridge Leap: Change two letters at a time. Four tries max.</Text>
-            <Text style={[styles.rulesP, textColor]}>New puzzles unlock at 12:00 AM daily. Tap 💡 for a hint.</Text>
+            <Text style={[styles.rulesP, textColor]}>New puzzles unlock at 12:00 AM EST daily. Tap 💡 for a hint.</Text>
           </ScrollView>
         )}
       </SafeAreaView>
