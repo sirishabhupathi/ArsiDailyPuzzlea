@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: npm install
-      - run: npx --yes eas-cli@latest credentials:configure-build -p android -e production --non-interactive
-      - run: npx --yes eas-cli@latest build -p android --profile production --non-interactive
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx --yes eas-cli@latest build -p android --profile production --non-interactive --no-wait
+        
