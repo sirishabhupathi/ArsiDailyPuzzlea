@@ -7,12 +7,16 @@
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.arsipuzzles.daily",
-      "version code": 2
+      "versionCode": 2
     },
     "extra": {
       "eas": {
         "projectId": "4203aa7a-9ba8-4212-8b53-4fccbfec64d5"
       }
-    }
+    },
+    "plugins": [
+      "expo-asset",
+      "expo-status-bar"
+    ]
   }
 }
