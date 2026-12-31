@@ -2,7 +2,7 @@
   "expo": {
     "name": "ARSI DAILY PUZZLES",
     "slug": "arsi-daily-puzzles",
-    "version": "1.0.1",
+    "version": "2.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "android": {
